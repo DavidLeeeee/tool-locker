@@ -1,0 +1,14 @@
+# tool-locker
+
+> Zero-dependency Python package that pins AI agent tool definitions (name, title, description, input/output schema, annotations) by SHA-256 in tools.lock, blocks tools whose definition changed (MCP rug pulls, tool poisoning), and scans definitions for hidden characters and instruction-like text. Works alone or as a tooljigi gate. Python 3.11+.
+
+Install: `pip install tool-locker`.
+
+- CLI: `tool-locker lock tools.json` (writes tools.lock), `check tools.json` (exit 1 on changed/new), `update tools.json [--yes]` (review diff, rewrite), `scan tools.json`. Input: MCP tools/list result, JSON-RPC response, or a list; `-` for stdin.
+- Python: `ToolLocker("tools.lock", on_new="deny")`; `.filter(tools)`, `.verify(tools) -> Report(changed, new, removed, unchanged)`, `.check_tools(tools)` raises `ToolChanged`.
+- `canonical_definition(tool)`, `definition_hash(defn)`, `scan(defn) -> [Finding]`, `Lockfile.from_tools(...).save(path)`, `Lockfile.load(path).compare(tools)`.
+- tooljigi: `gates=[ToolLocker]` with `[locker]` `lockfile = "tools.lock"`, `on_new`. List phase hashes `ctx.meta["tool"]` and hides changed tools; call phase denies unlocked or changed tools.
+
+## Docs
+
+- [README](https://github.com/DavidLeeeee/tool-locker/blob/main/README.md)
