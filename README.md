@@ -19,7 +19,7 @@ The model reads tool descriptions as instructions. A server you approved last we
 
 ## Quick start
 
-Save the server's `tools/list` result (any MCP client, or `fastmcp inspect`) as JSON, then:
+Save the server's `tools/list` result (any MCP client, or `fastmcp inspect`) as JSON, then (with tooljigi's FastMCP adapter, lock exactly this client-side result: the adapter gives the gate the same wire form):
 
 ```bash
 tool-locker lock tools.json            # writes tools.lock; commit it
@@ -86,6 +86,7 @@ The scan checks every string in a definition, parameter descriptions included, f
 
 ## Notes
 
+- FastMCP serves several versions of a tool under one name. The lock holds the version `tools/list` shows; a call to another version is denied (`tool_version_not_locked`) without blocking the locked one. FastMCP's list of other versions (`_meta.fastmcp.versions`) is not part of the hash.
 - The lock covers what the model **reads**. What a tool does when it runs is the server's code; pin the server's version too.
 - Each entry's hash is checked on load, which catches a definition edited without its hash (a copy mistake, a bad merge). It is **not** tamper protection: whoever can write `tools.lock` can recompute a hash and approve a tool. Treat the file like code: keep it in version control and review every change to it.
 - Planned: fetching `tools/list` straight from an MCP server as an optional extra.

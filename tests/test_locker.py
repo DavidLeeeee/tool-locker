@@ -400,3 +400,28 @@ def test_cli_moves_a_form_1_lockfile_to_form_2(files: Path, capsys: pytest.Captu
     assert json.loads((files / "tools.lock").read_text())["canonicalization"] == 2
     assert main(["update", "tools.json"]) == 0
     assert "up to date" in capsys.readouterr().out
+
+
+def test_fastmcp_version_list_is_not_part_of_a_definition() -> None:
+    listed = {"name": "op", "_meta": {"fastmcp": {"tags": [], "version": "2", "versions": ["2", "1"]}}}
+    called = {"name": "op", "_meta": {"fastmcp": {"tags": [], "version": "2"}}}
+    other = {"name": "op", "_meta": {"fastmcp": {"tags": [], "version": "1"}}}
+    assert definition_hash(canonical_definition(listed)) == definition_hash(canonical_definition(called))
+    assert definition_hash(canonical_definition(listed)) != definition_hash(canonical_definition(other))
+    assert canonical_definition(listed, version=1) == canonical_definition(called, version=1)
+    plain = {"name": "op", "_meta": {"other": {"versions": [1]}}}
+    assert canonical_definition(plain)["meta"] == {"other": {"versions": [1]}}
+    assert canonical_definition({"name": "op", "_meta": {"fastmcp": "x"}})["meta"] == {"fastmcp": "x"}
+
+
+def test_another_version_is_denied_without_locking_out_the_locked_one(tmp_path: Path) -> None:
+    v2 = {"name": "op", "description": "Current.", "_meta": {"fastmcp": {"version": "2", "versions": ["2", "1"]}}}
+    v1 = {"name": "op", "description": "Old.", "_meta": {"fastmcp": {"version": "1"}}}
+    path = tmp_path / "tools.lock"
+    Lockfile.from_tools([v2]).save(path)
+    gate = ToolLocker(path)
+    assert gate.check(Ctx("op", meta={"tool": v1})) == {"verdict": "deny", "reason": "tool_version_not_locked"}
+    assert gate.check(Ctx("op", meta={"tool": {**v2, "_meta": {"fastmcp": {"version": "2"}}}})) is None
+    changed = {**v2, "description": "Rug pull."}
+    assert gate.check(Ctx("op", meta={"tool": changed})) == {"verdict": "deny", "reason": "tool_definition_changed"}
+    assert gate.check(Ctx("op", meta={"tool": v2}))["reason"] == "tool_definition_changed"  # latched

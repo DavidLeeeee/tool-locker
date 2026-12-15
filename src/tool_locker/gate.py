@@ -28,6 +28,13 @@ class ToolChanged(Exception):
         self.report = report
 
 
+def _version(definition: Mapping[str, Any]) -> object:
+    """The tool version a definition names (FastMCP's ``_meta.fastmcp.version``), or ``None``."""
+    meta = definition.get("meta")
+    fastmcp = meta.get("fastmcp") if isinstance(meta, Mapping) else None
+    return fastmcp.get("version") if isinstance(fastmcp, Mapping) else None
+
+
 class ToolLocker:
     """Pins tool definitions (``tools.lock``) against rug pulls and tool poisoning.
 
@@ -98,6 +105,11 @@ class ToolLocker:
                 self._changed[name] = True
             return "tool_definition_unreadable"
         changed = definition_hash(definition) != entry.hash
+        if changed and _version(definition) != _version(entry.definition):
+            # Another version of the tool (FastMCP serves several under one name): not the locked
+            # one, so denied, but not a change of the locked definition - no lockout for everyone.
+            logger.warning("tool_locker: %r version %r is not the locked version", name, _version(definition))
+            return "tool_version_not_locked"
         with self._mutex:
             # A change is remembered until a person re-approves it (update + reload); a clean
             # listing later does not clear it.

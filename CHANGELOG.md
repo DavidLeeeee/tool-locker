@@ -6,12 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [1.0.0rc1] - 2026-12-15
-
-Release candidate for 1.0.0 (install with `pip install --pre`).
+## [1.0.0] - 2026-12-15
 
 ### Security
 
+- With FastMCP, a call to another version of a locked tool latched the tool as changed, so any client
+  could block a locked tool for everyone until `reload()`. Another version is now denied
+  (`tool_version_not_locked`) without blocking the locked one.
+- Canonical form 2 leaves out FastMCP's `_meta.fastmcp.versions` (the list of other versions), so a
+  lock taken from `tools/list` matches the definition of the version that runs.
 - A changed tool was caught only if a list phase had run first: a direct call went through. The call
   phase now compares the tool object (tooljigi 1.0 adapters pass it), and a call whose definition was
   never checked in this process is denied (`tool_definition_unverified`; `on_unverified = "allow"` keeps
@@ -55,6 +58,6 @@ From 1.0.0 this package follows Semantic Versioning; see "Stability" in the READ
   definition, including parameter descriptions.
 - Standalone use: `verify()`, `filter()`, `check_tools()`.
 
-[Unreleased]: https://github.com/DavidLeeeee/tool-locker/compare/v1.0.0rc1...HEAD
-[1.0.0rc1]: https://github.com/DavidLeeeee/tool-locker/compare/v0.1.0...v1.0.0rc1
+[Unreleased]: https://github.com/DavidLeeeee/tool-locker/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/DavidLeeeee/tool-locker/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/DavidLeeeee/tool-locker/releases/tag/v0.1.0

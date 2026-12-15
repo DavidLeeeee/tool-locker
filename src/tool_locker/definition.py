@@ -96,8 +96,9 @@ def _get(tool: object, key: str) -> Any:
 def canonical_definition(tool: object, *, version: int = CANONICALIZATION) -> dict[str, Any]:
     """The parts of a tool a client passes to the model, in canonical form ``version`` (1 or 2).
 
-    Form 2: name, title, description, input and output schema, annotations, icons, ``_meta``,
-    ``strict``, and ``input_schema_also`` (every input schema after the first, by key). Form 1
+    Form 2: name, title, description, input and output schema, annotations, icons, ``_meta``
+    (without FastMCP's list of other versions, ``_meta.fastmcp.versions``), ``strict``, and
+    ``input_schema_also`` (every input schema after the first, by key). Form 1
     (tool-locker 0.1) had only the first six; it is kept for lockfiles written with it.
     """
     if version not in (1, 2):
@@ -117,6 +118,7 @@ def canonical_definition(tool: object, *, version: int = CANONICALIZATION) -> di
         else:
             definition[field] = None
     if version == 2:
+        definition["meta"] = _without_version_list(definition["meta"])
         also = _get(tool, "input_schema_also")
         extra: dict[str, Any] = dict(_json(also)) if isinstance(also, Mapping) else {}
         present = [key for key in _INPUT_KEYS if _get(tool, key) is not None]
@@ -124,6 +126,18 @@ def canonical_definition(tool: object, *, version: int = CANONICALIZATION) -> di
             extra[key] = _json(_get(tool, key))
         definition["input_schema_also"] = extra or None
     return definition
+
+
+def _without_version_list(meta: Any) -> Any:
+    """Drop FastMCP's ``_meta.fastmcp.versions``: the list of *other* versions of the tool.
+
+    It changes whenever a version is added or hidden, and says nothing about the version
+    being judged (its own ``_meta.fastmcp.version`` stays part of the definition).
+    """
+    if not isinstance(meta, dict) or not isinstance(meta.get("fastmcp"), dict) or "versions" not in meta["fastmcp"]:
+        return meta
+    fastmcp = {key: value for key, value in meta["fastmcp"].items() if key != "versions"}
+    return {**meta, "fastmcp": fastmcp}
 
 
 def definition_hash(definition: Mapping[str, Any]) -> str:
