@@ -190,6 +190,7 @@ def locker(**kwargs: Any) -> ToolLocker:
 
 def test_gate_list_and_call_phase(caplog: pytest.LogCaptureFixture) -> None:
     gate = locker()
+    assert gate.check(Ctx("get_user")) == {"verdict": "deny", "reason": "tool_definition_unverified"}
     assert gate.check(Ctx("get_user", "list", {"tool": GET_USER})) is None
     assert gate.check(Ctx("get_user")) is None
     with caplog.at_level(logging.WARNING, "tool_locker"):
@@ -199,8 +200,11 @@ def test_gate_list_and_call_phase(caplog: pytest.LogCaptureFixture) -> None:
         }
     assert "differs from the lockfile" in caplog.text and "\\u200b" in caplog.text
     assert gate.check(Ctx("get_user")) == {"verdict": "deny", "reason": "tool_definition_changed"}
-    assert gate.check(Ctx("get_user", "list", {"tool": GET_USER})) is None
-    assert gate.check(Ctx("get_user")) is None
+    sticky = {"verdict": "deny", "reason": "tool_definition_changed"}
+    assert gate.check(Ctx("get_user", "list", {"tool": GET_USER})) == sticky  # clean again, still blocked
+    assert gate.check(Ctx("get_user")) == sticky
+    assert gate.check(Ctx("get_user", "call", {"tool": GET_USER})) == sticky
+    assert gate.check(Ctx("get_user", "call", {"tool": poisoned()}))["reason"] == "tool_definition_changed"  # type: ignore[index]
     assert gate.check(Ctx("search", "list")) is None
     assert gate.check(Ctx("search", "list", None)) is None
     assert gate.check(Ctx("search", "list", {"tool": object()}))["reason"] == "tool_definition_unreadable"  # type: ignore[index]
@@ -216,8 +220,9 @@ def test_standalone_verify_filter_check(caplog: pytest.LogCaptureFixture) -> Non
     assert [c.name for c in report.changed] == ["get_user"]
     assert gate.check(Ctx("get_user"))["verdict"] == "deny"  # type: ignore[index]
     gate.verify([GET_USER])
-    assert gate.check(Ctx("get_user")) is None
-    assert gate.filter([GET_USER, poisoned(), {"name": "new"}, {"bad": 1}, SEARCH]) == [GET_USER, SEARCH]
+    assert gate.check(Ctx("get_user"))["verdict"] == "deny"  # type: ignore[index]  # sticky until reload
+    assert gate.filter([GET_USER, poisoned(), {"name": "new"}, {"bad": 1}, SEARCH]) == [SEARCH]  # get_user: sticky
+    assert locker().filter([GET_USER, {"name": "new"}, {"bad": 1}, SEARCH]) == [GET_USER, SEARCH]
     assert locker(on_new="allow").filter([{"name": "new"}]) == [{"name": "new"}]
     with pytest.raises(ToolChanged, match="changed: get_user; not locked: new"):
         gate.check_tools([poisoned(), {"name": "new"}])
@@ -297,3 +302,32 @@ def test_cli_scan_and_errors(files: Path, capsys: pytest.CaptureFixture[str]) ->
     assert main(["scan", "missing.json"]) == 2
     with pytest.raises(SystemExit):
         main(["--version"])
+
+
+def test_unverified_reload_and_atomic_save(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    path = tmp_path / "tools.lock"
+    Lockfile.from_tools([GET_USER, SEARCH]).save(path)
+    lenient = ToolLocker.from_config({"lockfile": str(path), "on_unverified": "allow"})
+    assert lenient.check(Ctx("get_user")) is None
+    gate = ToolLocker(path)
+    assert gate.check(Ctx("get_user", "list", {"tool": poisoned()}))["reason"] == "tool_definition_changed"  # type: ignore[index]
+    assert gate.check(Ctx("get_user"))["reason"] == "tool_definition_changed"  # type: ignore[index]
+    Lockfile.from_tools([poisoned(), SEARCH]).save(path)  # a person reviewed and approved the change
+    gate.reload()
+    assert gate.check(Ctx("get_user")) == {"verdict": "deny", "reason": "tool_definition_unverified"}
+    assert gate.check(Ctx("get_user", "call", {"tool": poisoned()})) is None
+    with pytest.raises(ValueError, match="nothing to reload"):
+        locker().reload()
+    with pytest.raises(ValueError, match="on_unverified"):
+        ToolLocker(path, on_unverified="warn")  # type: ignore[arg-type]
+    before = path.read_text()
+
+    def crash(src: object, dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", crash)
+    with pytest.raises(OSError, match="disk full"):
+        Lockfile.from_tools([GET_USER]).save(path)
+    assert path.read_text() == before

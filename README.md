@@ -50,13 +50,14 @@ tools = locker.filter(tools)      # keeps locked, unchanged tools; or locker.che
 
 Accepted tool shapes: MCP `tools/list` dicts and `mcp.types.Tool`, FastMCP tools, LangChain tools (`args_schema`), OpenAI function dicts.
 
-## With tooljigi
+## With tooljigi (1.0 or later)
 
 ```toml
 # tooljigi.toml
 [locker]
 lockfile = "tools.lock"
 on_new = "deny"          # tools not in the lockfile: "deny" (default) or "allow"
+on_unverified = "deny"   # a call whose definition was never checked in this process: "deny" (default) or "allow"
 ```
 
 ```python
@@ -66,7 +67,9 @@ from tool_locker import ToolLocker
 jigi = Jigi.from_file("tooljigi.toml", gates=[..., ToolLocker])
 ```
 
-In the list phase the gate hashes each tool's definition (`ctx.meta["tool"]`) and hides changed ones; in the call phase it denies tools that are not locked or were seen changed.
+The gate hashes each tool's definition (`ctx.meta["tool"]`) in the list phase, and again in the call phase: tooljigi 1.0 adapters pass the tool that is about to run. A call whose definition was never checked in this process (no listing, no tool object) is denied as `tool_definition_unverified`.
+
+Once a change is seen, the tool stays hidden and blocked, even if the server later shows the old definition again (a definition can be flipped back and forth). A person reviews the diff, runs `tool-locker update`, and the app calls `locker.reload()` (or restarts). `tools.lock` is written atomically.
 
 ## What is hashed
 
@@ -81,6 +84,10 @@ The scan checks every string in a definition, parameter descriptions included, f
 - Planned: fetching `tools/list` straight from an MCP server as an optional extra.
 
 OWASP Top 10 for Agentic Applications: **ASI04** (agentic supply chain: tool poisoning, rug pulls) and **ASI01** (goal hijack through tool descriptions).
+
+## Stability
+
+From 1.0.0 this package follows [Semantic Versioning](https://semver.org/). The public API is everything exported in `__all__`, plus the `[locker]` section, the `tools.lock` format and the `tool-locker` CLI. Breaking changes come only in a new major version; something to be removed first warns (`DeprecationWarning`) for at least one minor release. Security fixes go to the latest minor release of the current major version (see [SECURITY.md](SECURITY.md)).
 
 ## License
 

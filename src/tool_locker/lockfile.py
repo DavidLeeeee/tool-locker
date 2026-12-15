@@ -122,7 +122,10 @@ class Lockfile:
 
     def save(self, path: str | os.PathLike[str]) -> None:
         text = json.dumps(self.to_json(), indent=2, sort_keys=True, ensure_ascii=True) + "\n"
-        Path(path).write_text(text, encoding="utf-8")
+        target = Path(path)
+        temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, target)  # atomic: a crash never leaves a half-written lockfile
 
     def compare(self, tools: Iterable[object]) -> Report:
         report = Report()

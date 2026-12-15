@@ -13,7 +13,8 @@ from tool_locker.lockfile import Change, Lockfile, Report
 
 logger = logging.getLogger("tool_locker")
 OnNew = Literal["deny", "allow"]
-_SECTION_KEYS = frozenset({"lockfile", "on_new"})
+OnUnverified = Literal["deny", "allow"]
+_SECTION_KEYS = frozenset({"lockfile", "on_new", "on_unverified"})
 
 
 class ToolChanged(Exception):
@@ -31,21 +32,36 @@ class ToolLocker:
     """Pins tool definitions (``tools.lock``) against rug pulls and tool poisoning.
 
     * **List phase:** each tool's definition (``ctx.meta["tool"]``) is hashed and
-      compared with the lock. A changed tool is hidden and remembered.
-    * **Call phase:** a tool that is not in the lock, or was seen changed, is denied.
+      compared with the lock. A changed tool is hidden.
+    * **Call phase:** when the adapter passes the tool object (tooljigi 1.0 adapters do), it
+      is compared again right before the call. Otherwise the result of the list phase decides,
+      and a tool never verified in this process is denied (``tool_definition_unverified``)
+      unless ``on_unverified="allow"``.
 
-    A person re-approves a change with ``tool-locker update``. Tools not in the lock
-    are denied unless ``on_new="allow"``.
+    A tool seen changed stays hidden and blocked, even if it looks clean again later (a server
+    can flip a definition back and forth): a person reviews the change, runs
+    ``tool-locker update``, and calls :meth:`reload`. Tools not in the lock are denied unless
+    ``on_new="allow"``.
     """
 
     name = "locker"
     config_section = "locker"
 
-    def __init__(self, lock: Lockfile | str | os.PathLike[str], *, on_new: OnNew = "deny") -> None:
+    def __init__(
+        self,
+        lock: Lockfile | str | os.PathLike[str],
+        *,
+        on_new: OnNew = "deny",
+        on_unverified: OnUnverified = "deny",
+    ) -> None:
         if on_new not in ("deny", "allow"):
             raise ValueError(f"on_new must be 'deny' or 'allow', got {on_new!r}")
+        if on_unverified not in ("deny", "allow"):
+            raise ValueError(f"on_unverified must be 'deny' or 'allow', got {on_unverified!r}")
+        self._path = None if isinstance(lock, Lockfile) else os.fspath(lock)
         self.lock = lock if isinstance(lock, Lockfile) else Lockfile.load(lock)
         self.on_new: OnNew = on_new
+        self.on_unverified: OnUnverified = on_unverified
         self._changed: dict[str, bool] = {}
         self._mutex = threading.Lock()
 
@@ -58,7 +74,16 @@ class ToolLocker:
         path = section.get("lockfile")
         if not isinstance(path, str) or not path:
             raise ValueError('[locker]: lockfile is required, e.g. lockfile = "tools.lock"')
-        return cls(path, on_new=section.get("on_new", "deny"))
+        return cls(path, on_new=section.get("on_new", "deny"), on_unverified=section.get("on_unverified", "deny"))
+
+    def reload(self) -> None:
+        """Read the lockfile again (after ``tool-locker update``) and forget every change seen so far."""
+        if self._path is None:
+            raise ValueError("this locker was given a Lockfile object, not a file: nothing to reload")
+        lock = Lockfile.load(self._path)
+        with self._mutex:
+            self.lock = lock
+            self._changed.clear()
 
     # ------------------------------------------------------------------- gate
 
@@ -74,7 +99,9 @@ class ToolLocker:
             return "tool_definition_unreadable"
         changed = definition_hash(definition) != entry.hash
         with self._mutex:
-            self._changed[name] = changed
+            # A change is remembered until a person re-approves it (update + reload); a clean
+            # listing later does not clear it.
+            self._changed[name] = self._changed.get(name, False) or changed
         if changed:
             logger.warning(
                 "tool_locker: %r differs from the lockfile; run `tool-locker update` after review\n%s",
@@ -89,16 +116,19 @@ class ToolLocker:
         name = str(getattr(ctx, "tool", ""))
         if name not in self.lock.entries:
             return {"verdict": "deny", "reason": "tool_not_locked"} if self.on_new == "deny" else None
-        if getattr(ctx, "phase", "call") == "list":
-            meta = getattr(ctx, "meta", None)
-            tool = meta.get("tool") if isinstance(meta, Mapping) else None
-            if tool is None:
-                return None
+        meta = getattr(ctx, "meta", None)
+        tool = meta.get("tool") if isinstance(meta, Mapping) else None
+        if tool is not None:  # compare the definition at hand, in the list and in the call phase
             reason = self._verify_one(name, tool)
-            return {"verdict": "deny", "reason": reason} if reason else None
+            if reason:
+                return {"verdict": "deny", "reason": reason}
         with self._mutex:
-            changed = self._changed.get(name, False)
-        return {"verdict": "deny", "reason": "tool_definition_changed"} if changed else None
+            seen = self._changed.get(name)
+        if seen:  # changed once: blocked everywhere until a person re-approves (update + reload)
+            return {"verdict": "deny", "reason": "tool_definition_changed"}
+        if seen is None and tool is None and getattr(ctx, "phase", "call") == "call" and self.on_unverified == "deny":
+            return {"verdict": "deny", "reason": "tool_definition_unverified"}
+        return None
 
     # ------------------------------------------------------------ standalone
 
@@ -107,7 +137,7 @@ class ToolLocker:
         report = self.lock.compare(tools)
         with self._mutex:
             for name in report.unchanged:
-                self._changed[name] = False
+                self._changed.setdefault(name, False)
             for change in report.changed:
                 self._changed[change.name] = True
         return report
@@ -123,7 +153,7 @@ class ToolLocker:
             if name not in self.lock.entries:
                 if self.on_new == "allow":
                     kept.append(tool)
-            elif self._verify_one(name, tool) is None:
+            elif self._verify_one(name, tool) is None and not self._changed.get(name):
                 kept.append(tool)
         return kept
 
