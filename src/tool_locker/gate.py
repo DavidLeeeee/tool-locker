@@ -91,7 +91,7 @@ class ToolLocker:
         """Compare one tool object with its locked entry; return a deny reason or None."""
         entry = self.lock.entries[name]
         try:
-            definition = canonical_definition(tool)
+            definition = canonical_definition(tool, version=self.lock.canonicalization)
         except DefinitionError:
             logger.warning("tool_locker: cannot read the definition of %r", name)
             with self._mutex:

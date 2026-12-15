@@ -10,14 +10,26 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-FIELDS = ("name", "title", "description", "input_schema", "output_schema", "annotations")
-_ALIASES: dict[str, tuple[str, ...]] = {
+CANONICALIZATION = 2
+"""Current canonical form. Lockfiles record the form they were written with, so a later form never
+breaks an existing lockfile: entries are compared in the form they were locked in."""
+_INPUT_KEYS = ("inputSchema", "input_schema", "parameters", "args_schema")
+_ALIASES_V1: dict[str, tuple[str, ...]] = {
     "title": ("title",),
     "description": ("description",),
-    "input_schema": ("inputSchema", "input_schema", "parameters", "args_schema"),
+    "input_schema": _INPUT_KEYS,
     "output_schema": ("outputSchema", "output_schema"),
     "annotations": ("annotations",),
 }
+# Form 2 adds what form 1 left out although clients pass it on: MCP icons and _meta, OpenAI's
+# strict flag, and every further input schema a definition carries (parameters next to inputSchema).
+_ALIASES_V2: dict[str, tuple[str, ...]] = {
+    **_ALIASES_V1,
+    "icons": ("icons",),
+    "meta": ("_meta", "meta"),
+    "strict": ("strict",),
+}
+FIELDS = ("name", *_ALIASES_V2, "input_schema_also")
 _ALLOWED_CONTROLS = frozenset("\n\r\t")
 
 # Phrases that try to steer the model from inside a tool description ("tool poisoning").
@@ -81,15 +93,22 @@ def _get(tool: object, key: str) -> Any:
     return getattr(tool, key, None)
 
 
-def canonical_definition(tool: object) -> dict[str, Any]:
-    """The parts of a tool the model reads: name, title, description, schemas, annotations."""
+def canonical_definition(tool: object, *, version: int = CANONICALIZATION) -> dict[str, Any]:
+    """The parts of a tool a client passes to the model, in canonical form ``version`` (1 or 2).
+
+    Form 2: name, title, description, input and output schema, annotations, icons, ``_meta``,
+    ``strict``, and ``input_schema_also`` (every input schema after the first, by key). Form 1
+    (tool-locker 0.1) had only the first six; it is kept for lockfiles written with it.
+    """
+    if version not in (1, 2):
+        raise DefinitionError(f"unknown canonical form {version!r}")
     if isinstance(tool, Mapping) and isinstance(tool.get("function"), Mapping):
         tool = tool["function"]  # OpenAI {"type": "function", "function": {...}}
     name = _get(tool, "name")
     if not isinstance(name, str) or not name:
         raise DefinitionError(f"tool has no name: {type(tool).__name__}")
     definition: dict[str, Any] = {"name": name}
-    for field, keys in _ALIASES.items():
+    for field, keys in (_ALIASES_V1 if version == 1 else _ALIASES_V2).items():
         for key in keys:
             value = _get(tool, key)
             if value is not None:
@@ -97,6 +116,13 @@ def canonical_definition(tool: object) -> dict[str, Any]:
                 break
         else:
             definition[field] = None
+    if version == 2:
+        also = _get(tool, "input_schema_also")
+        extra: dict[str, Any] = dict(_json(also)) if isinstance(also, Mapping) else {}
+        present = [key for key in _INPUT_KEYS if _get(tool, key) is not None]
+        for key in present[1:]:
+            extra[key] = _json(_get(tool, key))
+        definition["input_schema_also"] = extra or None
     return definition
 
 
@@ -122,7 +148,7 @@ def scan(definition: Mapping[str, Any]) -> list[Finding]:
     """Hidden characters and instruction-like phrases anywhere in the definition, including parameter descriptions."""
     tool = str(definition.get("name"))
     findings: list[Finding] = []
-    for field in FIELDS:
+    for field in definition:
         for path, text in _strings(definition.get(field), field):
             hidden = sorted(
                 {

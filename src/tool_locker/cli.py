@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tool_locker._version import __version__
-from tool_locker.definition import DefinitionError, scan
+from tool_locker.definition import CANONICALIZATION, DefinitionError, scan
 from tool_locker.lockfile import Lockfile, LockfileError, Report, load_tools
 
 
@@ -80,12 +80,18 @@ def main(argv: Sequence[str] | None = None, *, confirm: Callable[[str], str] = i
         lock = Lockfile.load(lock_path)
         report = lock.compare(definitions)
         _print_report(report)
+        outdated = lock.canonicalization < CANONICALIZATION
+        if outdated:
+            print(
+                f"note: {lock_path} uses canonical form {lock.canonicalization}, which does not cover icons, "
+                "_meta, strict or a second input schema; review and run `tool-locker update` to lock them too"
+            )
         touched = {c.name for c in report.changed} | set(report.new)
         _warn_findings([d for d in definitions if d["name"] in touched])
         if args.command == "check":
             print("ok: every tool matches the lockfile" if report.ok else "lockfile check failed")
             return 0 if report.ok else 1
-        if report.ok and not report.removed:
+        if report.ok and not report.removed and not outdated:
             print("lockfile is up to date")
             return 0
         if not args.yes:

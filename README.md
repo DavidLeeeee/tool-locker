@@ -69,25 +69,32 @@ jigi = Jigi.from_file("tooljigi.toml", gates=[..., ToolLocker])
 
 The gate hashes each tool's definition (`ctx.meta["tool"]`) in the list phase, and again in the call phase: tooljigi 1.0 adapters pass the tool that is about to run. A call whose definition was never checked in this process (no listing, no tool object) is denied as `tool_definition_unverified`.
 
+| Reason | Meaning |
+| --- | --- |
+| `tool_not_locked` | the tool is not in `tools.lock` (with `on_new = "deny"`, the default) |
+| `tool_definition_changed` | its definition differs from the locked one (now or earlier in this process) |
+| `tool_definition_unreadable` | its definition cannot be read as JSON |
+| `tool_definition_unverified` | a call whose definition was never checked in this process |
+
 Once a change is seen, the tool stays hidden and blocked, even if the server later shows the old definition again (a definition can be flipped back and forth). A person reviews the diff, runs `tool-locker update`, and the app calls `locker.reload()` (or restarts). `tools.lock` is written atomically.
 
 ## What is hashed
 
-`name`, `title`, `description`, input schema, output schema and annotations, as canonical JSON (sorted keys) with SHA-256. Unicode is **not** normalised, so a zero-width character changes the hash. The diff prints hidden characters as `\uXXXX`.
+Everything a client passes on to the model: `name`, `title`, `description`, input schema, output schema, annotations, `icons`, `_meta`, OpenAI's `strict`, and any further input schema next to the first (`parameters` beside `inputSchema`), as canonical JSON (sorted keys) with SHA-256. `tools.lock` records this canonical form (`"canonicalization": 2`); a lockfile written by tool-locker 0.1 (form 1, without icons, `_meta`, `strict` and the second schema) keeps working in its own form, and `tool-locker check` suggests `tool-locker update` to move it to form 2. Unicode is **not** normalised, so a zero-width character changes the hash. The diff prints hidden characters as `\uXXXX`.
 
 The scan checks every string in a definition, parameter descriptions included, for invisible and bidirectional characters, Unicode tag characters, and phrases such as "ignore previous instructions", `<IMPORTANT>`, "do not tell the user", or paths like `~/.ssh` and `.env`. The scan warns; the lock enforces.
 
 ## Notes
 
 - The lock covers what the model **reads**. What a tool does when it runs is the server's code; pin the server's version too.
-- A lockfile edited by hand is refused (each entry's hash is checked on load).
+- Each entry's hash is checked on load, which catches a definition edited without its hash (a copy mistake, a bad merge). It is **not** tamper protection: whoever can write `tools.lock` can recompute a hash and approve a tool. Treat the file like code: keep it in version control and review every change to it.
 - Planned: fetching `tools/list` straight from an MCP server as an optional extra.
 
 OWASP Top 10 for Agentic Applications: **ASI04** (agentic supply chain: tool poisoning, rug pulls) and **ASI01** (goal hijack through tool descriptions).
 
 ## Stability
 
-From 1.0.0 this package follows [Semantic Versioning](https://semver.org/). The public API is everything exported in `__all__`, plus the `[locker]` section, the `tools.lock` format and the `tool-locker` CLI. Breaking changes come only in a new major version; something to be removed first warns (`DeprecationWarning`) for at least one minor release. Security fixes go to the latest minor release of the current major version (see [SECURITY.md](SECURITY.md)).
+From 1.0.0 this package follows [Semantic Versioning](https://semver.org/). The public API is everything exported in `__all__`, plus the `[locker]` section, the `tools.lock` format and the `tool-locker` CLI. Breaking changes come only in a new major version; something to be removed first warns (`DeprecationWarning`) for at least one minor release. Security fixes go to the latest minor release, and for six months to the one before it (see [SECURITY.md](SECURITY.md)). Reason codes (the part of a reason before `:` or ` (`) are part of the API; the details after them are not.
 
 ## License
 

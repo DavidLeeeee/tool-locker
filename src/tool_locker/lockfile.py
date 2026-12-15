@@ -11,9 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from tool_locker._version import __version__
-from tool_locker.definition import DefinitionError, canonical_definition, definition_hash
+from tool_locker.definition import CANONICALIZATION, DefinitionError, canonical_definition, definition_hash
 
-LOCK_VERSION = 1
+LOCK_VERSION = 2
+"""Lockfile format. Version 2 records ``canonicalization``; version 1 files (canonical form 1) still load."""
 
 
 class LockfileError(ValueError):
@@ -59,7 +60,7 @@ class Report:
         return not self.changed and not self.new
 
 
-def load_tools(data: object) -> list[dict[str, Any]]:
+def load_tools(data: object, *, version: int = CANONICALIZATION) -> list[dict[str, Any]]:
     """Canonical definitions from a tools/list result, a JSON-RPC response, a list, or tool objects."""
     if isinstance(data, Mapping):
         inner = data.get("result", data)
@@ -69,7 +70,7 @@ def load_tools(data: object) -> list[dict[str, Any]]:
         data = tools
     if isinstance(data, str | bytes) or not isinstance(data, Iterable):
         raise DefinitionError("expected a list of tools")
-    definitions = [canonical_definition(t) for t in data]
+    definitions = [canonical_definition(t, version=version) for t in data]
     names = [d["name"] for d in definitions]
     duplicates = sorted({n for n in names if names.count(n) > 1})
     if duplicates:
@@ -80,8 +81,10 @@ def load_tools(data: object) -> list[dict[str, Any]]:
 class Lockfile:
     """The locked tools. ``Lockfile.load(path)`` / ``Lockfile.from_tools(tools)`` / ``lock.save(path)``."""
 
-    def __init__(self, entries: Mapping[str, Entry] | None = None) -> None:
+    def __init__(self, entries: Mapping[str, Entry] | None = None, *, canonicalization: int = CANONICALIZATION) -> None:
         self.entries: dict[str, Entry] = dict(entries or {})
+        self.canonicalization = canonicalization
+        """The canonical form the entries were written in; tools are compared in the same form."""
 
     @classmethod
     def from_tools(cls, tools: Iterable[object]) -> Lockfile:
@@ -97,8 +100,13 @@ class Lockfile:
             data = json.loads(file.read_text(encoding="utf-8"))
         except ValueError as exc:
             raise LockfileError(f"{file} is not valid JSON") from exc
-        if not isinstance(data, Mapping) or data.get("version") != LOCK_VERSION:
-            raise LockfileError(f"{file}: unsupported lockfile (version {LOCK_VERSION} expected)")
+        if not isinstance(data, Mapping) or data.get("version") not in (1, LOCK_VERSION):
+            raise LockfileError(f"{file}: unsupported lockfile (version 1 or {LOCK_VERSION} expected)")
+        form = 1 if data["version"] == 1 else data.get("canonicalization")
+        if form not in (1, CANONICALIZATION):
+            raise LockfileError(
+                f"{file}: canonical form {form!r} is unknown to tool-locker {__version__}; upgrade tool-locker"
+            )
         tools = data.get("tools")
         if not isinstance(tools, Mapping):
             raise LockfileError(f'{file}: "tools" must be an object')
@@ -111,11 +119,12 @@ class Lockfile:
             if entry.get("hash") != digest or definition.get("name") != name:
                 raise LockfileError(f"{file}: entry {name!r} does not match its hash (edited by hand?)")
             entries[name] = Entry(digest, definition)
-        return cls(entries)
+        return cls(entries, canonicalization=form)
 
     def to_json(self) -> dict[str, Any]:
         return {
             "version": LOCK_VERSION,
+            "canonicalization": self.canonicalization,
             "generated_by": f"tool-locker {__version__}",
             "tools": {name: {"hash": e.hash, "definition": e.definition} for name, e in sorted(self.entries.items())},
         }
@@ -129,7 +138,7 @@ class Lockfile:
 
     def compare(self, tools: Iterable[object]) -> Report:
         report = Report()
-        current = {d["name"]: d for d in load_tools(list(tools))}
+        current = {d["name"]: d for d in load_tools(list(tools), version=self.canonicalization)}
         for name, definition in current.items():
             entry = self.entries.get(name)
             if entry is None:

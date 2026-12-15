@@ -19,10 +19,21 @@ Release candidate for 1.0.0 (install with `pip install --pre`).
 - A change, once seen, keeps the tool hidden and blocked until a person re-approves it
   (`tool-locker update`, then `ToolLocker.reload()`). A server showing the old definition again no
   longer unblocks it.
+- The hash left out fields clients pass on to the model: MCP `icons` and `_meta`, OpenAI `strict`,
+  and a second input schema (`parameters` next to `inputSchema`). A server could change them without
+  the lock noticing. They are now part of the definition (canonical form 2).
 
 ### Added
 
 - `ToolLocker.reload()` and the `on_unverified` option.
+- `tools.lock` format 2 records its canonical form (`"canonicalization": 2`). Lockfiles from 0.1
+  (format 1, form 1) still load and are compared in form 1; `tool-locker check` suggests
+  `tool-locker update` to move them to form 2. `canonical_definition(tool, version=...)`.
+
+### Changed
+
+- README: the hash check on load catches inconsistent edits; it is not tamper protection (anyone who
+  can write `tools.lock` can approve a tool). The README claimed otherwise.
 
 ### Fixed
 
@@ -30,7 +41,7 @@ Release candidate for 1.0.0 (install with `pip install --pre`).
 
 ### Stability
 
-From 1.0.0 this package follows Semantic Versioning; see "Stability" in the README.
+From 1.0.0 this package follows Semantic Versioning; see "Stability" in the README. SECURITY.md: the previous minor release also gets security fixes for six months; deprecation and Python support rules are written down. Reason codes are part of the API.
 
 ## [0.1.0] - 2026-12-14
 
