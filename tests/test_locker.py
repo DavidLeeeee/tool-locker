@@ -425,3 +425,33 @@ def test_another_version_is_denied_without_locking_out_the_locked_one(tmp_path: 
     changed = {**v2, "description": "Rug pull."}
     assert gate.check(Ctx("op", meta={"tool": changed})) == {"verdict": "deny", "reason": "tool_definition_changed"}
     assert gate.check(Ctx("op", meta={"tool": v2}))["reason"] == "tool_definition_changed"  # latched
+
+
+def test_a_pydantic_model_class_is_read_as_its_json_schema() -> None:
+    class Args:  # stands in for a pydantic model class: model_dump (unbound) and model_json_schema
+        def model_dump(self) -> dict[str, Any]:
+            return {}
+
+        @classmethod
+        def model_json_schema(cls) -> dict[str, Any]:
+            return {"properties": {"path": {"title": "Path", "type": "string"}}, "type": "object"}
+
+    class LangChainLikeTool:  # LangChain's BaseTool keeps the input schema as a model class in args_schema
+        name = "read_file"
+        description = "Read a file."
+        args_schema = Args
+
+    definition = canonical_definition(LangChainLikeTool())
+    assert definition["input_schema"]["properties"] == {"path": {"title": "Path", "type": "string"}}
+    lock = Lockfile.from_tools([LangChainLikeTool()])
+    assert lock.entries["read_file"].hash == definition_hash(definition)
+
+    class NotAModel:
+        pass
+
+    class Odd:
+        name = "odd"
+        args_schema = NotAModel
+
+    with pytest.raises(DefinitionError, match="cannot read the class NotAModel"):
+        canonical_definition(Odd())

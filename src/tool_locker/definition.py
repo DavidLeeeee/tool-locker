@@ -74,12 +74,16 @@ def _json(value: object, depth: int = 0) -> Any:
         raise DefinitionError("definition is nested too deeply")
     if value is None or isinstance(value, bool | int | float | str):
         return value
+    if isinstance(value, type):
+        # A pydantic model class (LangChain's args_schema): its JSON schema. Checked before
+        # model_dump, which a class also has (as an unbound method that cannot be called).
+        schema = getattr(value, "model_json_schema", None)
+        if callable(schema):
+            return _json(schema(), depth + 1)
+        raise DefinitionError(f"cannot read the class {value.__name__} in a tool definition")
     dump = getattr(value, "model_dump", None)
     if callable(dump):
         return _json(dump(mode="json", by_alias=True, exclude_none=True), depth + 1)
-    schema = getattr(value, "model_json_schema", None)
-    if isinstance(value, type) and callable(schema):
-        return _json(schema(), depth + 1)
     if isinstance(value, Mapping):
         return {str(k): _json(v, depth + 1) for k, v in value.items()}
     if isinstance(value, list | tuple):

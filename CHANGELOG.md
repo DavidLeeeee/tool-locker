@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-16
+
+### Fixed
+
+- A LangChain tool (or any tool keeping its input schema as a pydantic model class, such as `args_schema`) could not be read: the class was mistaken for a model instance and `model_dump` failed, so the gate errored and every such tool was denied. A model class is now read as its JSON schema. This made tool-locker unusable with tooljigi's LangChain and LangGraph adapters, which pass the tool object.
+
 ## [1.0.0] - 2026-12-15
 
 ### Security
@@ -58,6 +64,7 @@ From 1.0.0 this package follows Semantic Versioning; see "Stability" in the READ
   definition, including parameter descriptions.
 - Standalone use: `verify()`, `filter()`, `check_tools()`.
 
-[Unreleased]: https://github.com/DavidLeeeee/tool-locker/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/DavidLeeeee/tool-locker/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/DavidLeeeee/tool-locker/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/DavidLeeeee/tool-locker/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/DavidLeeeee/tool-locker/releases/tag/v0.1.0
